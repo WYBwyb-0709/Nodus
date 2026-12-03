@@ -205,47 +205,55 @@ def search_and_download(keywords: list[str], max_per_keyword: int, out_dir: str 
                 log(f"[crawl] {src} 无合格结果")
                 continue
             got = 0
-            for it in picked:
+            consumed = 0
+            for i, it in enumerate(items, 1):
                 if should_stop() or quota.exhausted():
-                    break
-                if index.seen(it.source, it.url):
-                    continue
-                path, info, why = download_video(
-                    it.url, out_dir, log,
-                    cookie_file=Path(settings["cookies"]) if settings["cookies"] else
-                    (state_dir / "cookies.txt"),
-                    min_height=min_height, height=it.height)
-                if path is None:
-                    log(f"[crawl] 下载失败 {it.url}（{why}）")
-                    state.mark(src, kw, failed=1, note=why)
-                    continue
-                size = path.stat().st_size
-                digest = sha256_file(path)
-                if index.content_seen(digest):
-                    log(f"[crawl] 内容重复（sha256 命中），丢弃 {path.name}")
-                    path.unlink(missing_ok=True)
-                    index.add(it.source, it.url, duplicate=True)
-                    continue
-                if not quota.can_take(1, size):
-                    log(f"[crawl] 配额用尽，停止（{quota.summary()}）")
-                    path.unlink(missing_ok=True)
-                    break
-                quota.consume(1, size)
-                meta = {**it.as_dict(), "path": path.name, "bytes": size,
-                        "sha256": digest, "keyword": kw,
-                        "duration": it.duration or info.get("duration"),
-                        "height": it.height or info.get("height"),
-                        "like_count": it.likes if it.likes is not None else info.get("like_count"),
-                        "extractor": info.get("extractor_key") or it.source}
-                (out_dir / f"{path.stem}.meta.json").write_text(
-                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-                index.add(it.source, it.url, sha256=digest, file=path.name, bytes=size)
-                downloaded.append(path)
-                got += 1
-                log(f"[crawl] 已下载 {path.name}（{size / 1e6:.1f}MB）"
-                    f" 关键字={kw} 来源={it.source}")
-            state.mark(src, kw, offset=offset + len(items),
-                       completed=exhausted, downloaded=got)
+                    break                 # 本页剩余条目未消费，offset 不前进
+                if it.url and it.pass_filters(min_duration, min_height, min_likes):
+                    if index.seen(it.source, it.url):
+                        consumed = i
+                        continue
+                    path, info, why = download_video(
+                        it.url, out_dir, log,
+                        cookie_file=Path(settings["cookies"]) if settings["cookies"] else
+                        (state_dir / "cookies.txt"),
+                        min_height=min_height, height=it.height)
+                    if path is None:
+                        log(f"[crawl] 下载失败 {it.url}（{why}）")
+                        state.mark(src, kw, failed=1, note=why)
+                        consumed = i
+                        continue
+                    size = path.stat().st_size
+                    digest = sha256_file(path)
+                    if index.content_seen(digest):
+                        log(f"[crawl] 内容重复（sha256 命中），丢弃 {path.name}")
+                        path.unlink(missing_ok=True)
+                        index.add(it.source, it.url, duplicate=True)
+                        consumed = i
+                        continue
+                    if not quota.can_take(1, size):
+                        log(f"[crawl] 配额用尽，停止（{quota.summary()}）")
+                        path.unlink(missing_ok=True)
+                        break             # 本条目未消费，下次还能取到
+                    quota.consume(1, size)
+                    meta = {**it.as_dict(), "path": path.name, "bytes": size,
+                            "sha256": digest, "keyword": kw,
+                            "duration": it.duration or info.get("duration"),
+                            "height": it.height or info.get("height"),
+                            "like_count": it.likes if it.likes is not None else info.get("like_count"),
+                            "extractor": info.get("extractor_key") or it.source}
+                    (out_dir / f"{path.stem}.meta.json").write_text(
+                        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    index.add(it.source, it.url, sha256=digest, file=path.name, bytes=size)
+                    downloaded.append(path)
+                    got += 1
+                    log(f"[crawl] 已下载 {path.name}（{size / 1e6:.1f}MB）"
+                        f" 关键字={kw} 来源={it.source}")
+                consumed = i
+            # 只在结果耗尽且整页都消费完时才标记完成；配额/停止打断则保留 offset
+            state.mark(src, kw, offset=offset + consumed,
+                       completed=exhausted and consumed >= len(items),
+                       downloaded=got)
             if block_state.get(src) or any(src in k for k in block_state):
                 blocked_sources.add(src)
                 log(f"[crawl] {src} 触发反爬状态，本次运行停用该来源")
@@ -288,6 +296,9 @@ def crawl_assets(keywords: list[str], out_dir: str | Path, sources: list[str] | 
     state_dir = Path(settings["state_dir"]) if settings["state_dir"] else (out_dir.parent / "crawl")
     state_dir.mkdir(parents=True, exist_ok=True)
     index = CrawlIndex(state_dir / "index_assets.jsonl")
+    # 资产抓取独立断点文件：与视频抓取的 (来源, 关键词) 状态互不干扰
+    state = CrawlState(state_dir / "state_assets.json", min_interval_hours=0.0)
+    force = bool((crawl_cfg or {}).get("force", False))
     quota = QuotaLedger(**settings["quota"])
     block_state: dict = {}
     session = build_session({"proxies": (crawl_cfg or {}).get("proxies"),
@@ -300,43 +311,55 @@ def crawl_assets(keywords: list[str], out_dir: str | Path, sources: list[str] | 
         for src in sources:
             if should_stop() or quota.exhausted():
                 break
+            if state.completed(src, kw) and not force:
+                continue
+            offset = state.offset(src, kw)
             try:
                 api = get_api(src, session, log=log, cfg=crawl_cfg)
-                items = api.search(kw, limit=limit)
+                items = api.search(kw, limit=limit, offset=offset)
             except (ValueError, ImportError) as e:
                 log(f"[crawl] 素材来源 {src} 不可用：{e}")
                 continue
-            for it in items:
+            exhausted = len(items) < limit
+            consumed = 0
+            for i, it in enumerate(items, 1):
                 if should_stop() or quota.exhausted():
-                    break
+                    break                 # 未消费的条目下次仍从 offset 取到
                 target = it.kind if it.kind in ("image", "video", "text") else kind
                 ext = {"image": ".jpg", "video": ".mp4", "text": ".txt"}[target]
                 name = f"{src}_{abs(hash(it.url)) % (10 ** 10)}{ext}"
                 if index.seen(src, it.url) or (out_dir / name).exists():
+                    consumed = i
                     continue
                 if target == "text":
                     try:
                         resp = session.get(it.url)
                     except (PermissionError, ConnectionError):
+                        consumed = i
                         continue
                     if resp.status != 200 or len(resp.body) < 64:
+                        consumed = i
                         continue
                     (out_dir / name).write_bytes(resp.body)
                 else:
                     path, why = session.download(it.url, out_dir / name, kind=target)
                     if path is None:
+                        consumed = i
                         continue
                     name = path.name
                 size = (out_dir / name).stat().st_size
                 if not quota.can_take(1, size):
                     (out_dir / name).unlink(missing_ok=True)
-                    break
+                    break                     # 本条目未消费
                 quota.consume(1, size)
                 index.add(src, it.url, file=name, bytes=size, kind=target)
                 (out_dir / f"{Path(name).stem}.meta.json").write_text(
                     json.dumps(it.as_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
                 saved.append(out_dir / name)
                 log(f"[crawl] 素材 {name}（{size / 1e3:.0f}KB，{src}/{target}）")
+                consumed = i
+            state.mark(src, kw, offset=offset + consumed,
+                       completed=exhausted and consumed >= len(items))
     session.cookies.save()
     session.stats.dump(out_dir.parent.parent / "logs" / "crawl_assets.json")
     log(f"[crawl] 素材抓取完成：{len(saved)} 个文件 -> {out_dir}")

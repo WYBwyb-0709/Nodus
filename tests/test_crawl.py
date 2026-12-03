@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import struct
 import time
+from pathlib import Path
 
 import pytest
 
@@ -279,3 +280,135 @@ def test_corrupt_state_backed_up_and_rebuilt(tmp_path, caplog) -> None:
     assert len(backups) == 1
     assert backups[0].read_text(encoding="utf-8") == "{not json"
     assert any("损坏" in r.getMessage() for r in caplog.records)
+
+
+# ------------------------------------------------- 资产断点 / 配额感知 offset
+
+class _FakeCookies:
+    def save(self) -> None:
+        pass
+
+
+class _FakeStats:
+    def dump(self, *args, **kwargs) -> None:
+        pass
+
+
+class _FakeSession:
+    """离线替身：素材下载直接落盘，不发网络请求。"""
+
+    def __init__(self) -> None:
+        self.cookies = _FakeCookies()
+        self.stats = _FakeStats()
+
+    def download(self, url, path, kind="image"):
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"img" * 200)
+        return p, ""
+
+    def get(self, url):
+        class _Resp:
+            status = 200
+            body = b"text" * 32
+        return _Resp()
+
+
+def _asset_links(n: int):
+    from crawl_sources import SearchItem
+
+    return [SearchItem(source="bing", title=f"t{i}", url=f"https://img/{i}",
+                       kind="image") for i in range(n)]
+
+
+def test_assets_offset_persists_across_runs(tmp_path, monkeypatch) -> None:
+    """回归：crawl_assets 的 offset 固定为 0，多次运行永远抓第一页。"""
+    import crawl
+
+    links = _asset_links(3)
+    calls: list[int] = []
+
+    class FakeAPI:
+        def search(self, keyword, limit=40, offset=0):
+            calls.append(offset)
+            return links[offset:offset + limit]
+
+    monkeypatch.setattr(crawl, "get_api", lambda *a, **k: FakeAPI())
+    monkeypatch.setattr(crawl, "build_session", lambda *a, **k: _FakeSession())
+    cfg = {"asset_sources": ["bing"], "state_dir": str(tmp_path / "crawl"),
+           "quota": {"max_items": 100}}
+    out = tmp_path / "assets"
+
+    def run():
+        return crawl.crawl_assets(["kw"], out, limit=3,
+                                  log=lambda _m: None, crawl_cfg=cfg)
+
+    assert len(run()) == 3                      # 满一页 -> 未完成
+    st = CrawlState(tmp_path / "crawl" / "state_assets.json")
+    assert st.offset("bing", "kw") == 3 and not st.completed("bing", "kw")
+
+    assert run() == []                          # offset=3 -> 空页 -> 完成
+    st = CrawlState(tmp_path / "crawl" / "state_assets.json")
+    assert st.completed("bing", "kw") and st.offset("bing", "kw") == 3
+
+    run()                                       # 已完成 -> 不再搜索
+    assert calls == [0, 3]
+
+
+def test_assets_quota_break_advances_only_consumed(tmp_path, monkeypatch) -> None:
+    """回归：配额提前 break 时曾按整页推进 offset，跳过未消费结果。"""
+    import crawl
+
+    links = _asset_links(5)
+    calls: list[int] = []
+
+    class FakeAPI:
+        def search(self, keyword, limit=40, offset=0):
+            calls.append(offset)
+            return links[offset:offset + limit]
+
+    monkeypatch.setattr(crawl, "get_api", lambda *a, **k: FakeAPI())
+    monkeypatch.setattr(crawl, "build_session", lambda *a, **k: _FakeSession())
+    cfg = {"asset_sources": ["bing"], "state_dir": str(tmp_path / "crawl"),
+           "quota": {"max_items": 2}}
+    out = tmp_path / "assets"
+    saved = crawl.crawl_assets(["kw"], out, limit=5,
+                               log=lambda _m: None, crawl_cfg=cfg)
+    assert len(saved) == 2                      # 只消费了 2 条
+    st = CrawlState(tmp_path / "crawl" / "state_assets.json")
+    assert st.offset("bing", "kw") == 2         # 不是整页 5
+    assert not st.completed("bing", "kw")
+
+
+def test_video_quota_break_keeps_unconsumed_offset(tmp_path, monkeypatch) -> None:
+    import crawl
+
+    links = _asset_links(3)
+    for it in links:
+        it.kind = "video"
+        it.duration = 120
+        it.height = 1080
+    calls: list[int] = []
+
+    class FakeAPI:
+        def search(self, keyword, limit=20, offset=0):
+            calls.append(offset)
+            return links[offset:offset + limit]
+
+    counter = {"n": 0}
+
+    def fake_download(url, out_dir, log, **kwargs):
+        counter["n"] += 1
+        p = Path(out_dir) / f"v{counter['n']}.mp4"
+        p.write_bytes(b"v" * 4096)
+        return p, {"duration": 120, "height": 1080}, ""
+
+    monkeypatch.setattr(crawl, "get_api", lambda *a, **k: FakeAPI())
+    monkeypatch.setattr(crawl, "download_video", fake_download)
+    cfg = {"sources": ["bing"], "state_dir": str(tmp_path / "crawl"),
+           "quota": {"max_items": 1}}
+    crawl.search_and_download(["kw"], 3, tmp_path / "raw",
+                              log=lambda _m: None, crawl_cfg=cfg)
+    st = CrawlState(tmp_path / "crawl" / "state.json")
+    assert st.offset("bing", "kw") == 1         # 只消费 1 条，不是整页 3
+    assert not st.completed("bing", "kw")
