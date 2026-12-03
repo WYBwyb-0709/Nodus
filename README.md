@@ -203,6 +203,24 @@ system:
   auto_downscale: true   # 启动时自动下调 batch/workers/分辨率
 ```
 
+### 8K 生成的显存封顶
+
+除了 memguard 的降档，8K 档本身还有两条“不降画质”的封顶路径（`cfg.yaml`）：
+
+```yaml
+model:
+  sr: {tile_mode: auto, tile_size: 256, tile_overlap: 64, tile_threshold: 4096}
+gen:
+  stream_window: auto     # 调色：auto = 长边 ≥4096 才按行带流式
+```
+
+- **超分空间分块**：`auto`（默认）只在每一级**输出**长边超过 `tile_threshold`
+  （4096 ≈ 8K 档）时启用，逐块推理、重叠羽化融合，激活显存按 `tile_size²` 封顶；
+  小分辨率行为与旧整帧实现完全一致。块边用「无效带」权重（感受野内压到近 0），
+  128/64 分块对整帧的 PSNR ≈ 90dB（最大误差 ~3e-3）。`tile_mode: off` 可强制旧行为。
+- **调色窗口流式**：只对窗口中间帧做 3D LUT，并在 8K 下按 512 行一带 `grid_sample`，
+  单带临时张量约几十 MB；`stream_window: off` 恢复整帧一次性应用。
+
 ### 3GB 机器的现实预期
 
 默认 `cfg.yaml` 是按 8K@60、`train.batch_size: 4`、`train.epochs.*` 60–300
