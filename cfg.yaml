@@ -1,0 +1,115 @@
+# Nodus——filmaker 配置（对应技术文档 §8）
+
+# 路径
+data_dir: "./data"
+weights_dir: "./weights"
+projects_dir: "./projects"
+logs_dir: "./logs"
+
+# 确定性：true（默认）= 固定种子 + cudnn.deterministic + use_deterministic_algorithms(warn_only)
+# false = 恢复旧行为（追求速度，允许非确定算子）
+deterministic: true
+
+# 训练参数
+train:
+  crawl:
+    enable: true
+    keywords: ["电影 4K", "动作 1080p", "风景"]
+    # 视频来源（需 yt-dlp）：bilibili / youku / tencent / iqiyi
+    sources: ["bilibili", "youku", "tencent", "iqiyi"]
+    # 素材来源（网页/社交）：bing / baidu / sogou / xiaohongshu / douyin
+    asset_sources: []
+    max_videos_per_keyword: 1000
+    min_duration: 30
+    min_height: 1080
+    min_likes: 0
+    # ---- 抓取基础设施（反爬/礼貌抓取）
+    min_interval: 1.0         # 每主机最小请求间隔（秒）
+    jitter: 0.4               # 间隔抖动（秒），降低被风控概率
+    retries: 3                # 429/5xx 重试次数（指数退避）
+    timeout: 30.0
+    respect_robots: true
+    min_interval_hours: 24.0  # 增量抓取：同一来源多久后再抓
+    force: false              # true=忽略增量间隔立即重爬
+    proxies: []               # ["http://127.0.0.1:7890", ...]；也可用 NODUS_PROXIES
+    cookies: null             # 浏览器导出的 Netscape 格式 Cookies（登录态复用）
+    state_dir: null           # 默认 data/crawl（索引/断点/报告）
+    quota:                    # 单次运行配额，0=不限
+      max_items: 0
+      max_gb: 0
+      max_minutes: 0
+  batch_size: 4
+  lr: 0.0001
+  weight_decay: 0.01
+  grad_clip: 1.0
+  warmup_steps: 500
+  amp: true
+  ema_decay: 0.999
+  save_every_epochs: 1
+  num_workers: 2
+  retrain: false
+  epochs:
+    llm: 100
+    optimizer: 60
+    text2shape: 200
+    motion: 150
+    physics: 100
+    render: 300
+    sr: 200
+    interp: 100
+    audio: 150
+    edit: 100
+    color: 80
+
+# 生成参数（v14：8K@60 目标规格 + Rectified Flow + MoE 风格）
+gen:
+  fps: 60
+  resolution: [7680, 4320]
+  render_res: [1920, 1080]
+  use_interp: true
+  interp_ratio: 2          # 30fps 关键帧 ×2 → 60fps
+  sr_stages: [4, 8]        # 两级级联超分 1080p→4K→8K
+  long_mode: true
+  checkpoint_interval: 60  # 秒
+  max_hours: 4
+  segment_minutes: 10
+  crf: 18
+  gaussians_per_scene: 2000000
+  sdf_res: 64
+  max_faces: 20000
+  flow_steps: 8            # Rectified Flow Euler 采样步数
+  style: "写实"            # MoE 风格（写实/动漫/赛博朋克/水墨/复古胶片/科幻/奇幻/黑色电影）
+  # ---- v15：自适应分辨率（逐镜头决策，平衡性能与画质）
+  adaptive_resolution: true
+  max_tier: "8K"           # 允许的最高档：1080p/2K/4K/8K/16K
+  res_budget: 8.0          # 全片平均相对算力上限（1080p=1，16K=64）；null 表示不限
+  # ---- v15：人工审阅门禁（预选要确认的环节，其余全自动）
+  review_stages: ["script", "assets", "final"]   # 可选：script/assets/layout/shots/keyframes/interp/sr/color/audio/segment/final
+  # ---- v15：高斯减面（相邻同色粒子合并为几何面元）
+  gaussian_merge: {voxel: 0.05, color_thresh: 0.08, planarize: true}
+  # ---- v15：开放域泛化（未知概念走图元组合兜底）
+  open_domain: {threshold: 0.35, n_per: 256}
+
+# 模型超参（与文档 §6 一致）
+model:
+  llm: {n_layer: 12, n_head: 12, d_model: 768, vocab_size: 32768, block_size: 1024, use_moe: true}
+  optimizer: {n_layer: 6, n_head: 8, d_model: 512, vocab_size: 32768, block_size: 1024}
+  text_cond_dim: 256
+  text2shape: {latent_res: 8, latent_ch: 4, base_ch: 64, sdf_res: 64}
+  motion: {pose_dim: 144, horizon: 120, base_ch: 128, n_joints: 24}
+  physics: {hidden: 128, n_layers: 3, shape_latent: 16, n_classes: 5}
+  render: {deform_hidden: 256, deform_layers: 4, sh_degree: 2}
+  sr: {base_ch: 64, window: 8}
+  interp: {base_ch: 32}
+  # color.in_max：LUT 输入先 clamp 到该上限（0 = 不封顶，保持旧行为；可缓解高光极端值）
+  # color.sample_size：>0 时先把输入长边降到该像素再进 3D CNN（0 = 关闭；默认 256）
+  #   注意：这是**全局调色统计**，1080p 输入同样会先降到 256 再估 LUT（训练/推理同源）。
+  color: {lut_size: 33, window: 5, in_max: 0.0, sample_size: 256}
+  audio: {sample_rate: 22050, n_mels: 80, vocoder_ch: 64}
+  edit: {hidden: 256}
+  moe: {n_experts: 8, top_k: 2, d_style: 64}
+
+# GUI 主题
+gui:
+  theme_main: "石英白"
+  theme_accent: "科技绿"

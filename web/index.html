@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="nodus-token" content="__NODUS_TOKEN__">
+  <meta name="nodus-version" content="__VERSION__">
+  <title>Nodus / Filmaker</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="bg-grid" aria-hidden="true"></div>
+<div class="bg-glow" aria-hidden="true"></div>
+<div class="bg-noise" aria-hidden="true"></div>
+
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="#/overview" aria-label="Nodus 首页">
+      <svg class="brand-mark" viewBox="0 0 46 46" aria-hidden="true">
+        <path d="M23 3 41 13v20L23 43 5 33V13L23 3Z" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M23 10 34 16v12l-11 6-11-6V16l11-6Z" fill="none" stroke="currentColor" stroke-width="1" opacity=".55"/>
+        <path d="M23 17v12M17 20l12 6M29 20l-12 6" stroke="currentColor" stroke-width="1.4"/>
+        <circle cx="23" cy="23" r="2.4" fill="currentColor"/>
+      </svg>
+      <span class="brand-type"><b>NODUS</b><i>FILMAKER</i></span>
+    </a>
+
+    <div class="side-caption"><span>CONTROL SURFACE</span><em>V15</em></div>
+
+    <nav class="nav" id="nav" aria-label="主导航">
+      <button class="nav-item active" data-page="overview">
+        <span class="nav-no">01</span><span class="nav-txt">总览<small>OVERVIEW</small></span>
+      </button>
+      <button class="nav-item" data-page="generate">
+        <span class="nav-no">02</span><span class="nav-txt">生成<small>GENERATE</small></span>
+      </button>
+      <button class="nav-item" data-page="train">
+        <span class="nav-no">03</span><span class="nav-txt">训练<small>TRAIN</small></span>
+      </button>
+      <button class="nav-item" data-page="assets">
+        <span class="nav-no">04</span><span class="nav-txt">资产<small>ASSETS</small></span>
+      </button>
+      <button class="nav-item" data-page="crawl">
+        <span class="nav-no">05</span><span class="nav-txt">爬取<small>CRAWL</small></span>
+      </button>
+      <button class="nav-item" data-page="review">
+        <span class="nav-no">06</span><span class="nav-txt">审阅<small>REVIEW</small></span>
+        <span class="nav-badge" id="navReviewBadge" hidden>1</span>
+      </button>
+      <button class="nav-item" data-page="logs">
+        <span class="nav-no">07</span><span class="nav-txt">日志<small>TELEMETRY</small></span>
+      </button>
+      <button class="nav-item" data-page="settings">
+        <span class="nav-no">08</span><span class="nav-txt">设置<small>CONFIG</small></span>
+      </button>
+    </nav>
+
+    <div class="side-bottom">
+      <div class="sys-card">
+        <div class="sys-head"><span>SYSTEM CORE</span><span class="status-dot" id="sideDot"></span></div>
+        <div class="sys-row"><span>MEM</span><b id="sideMem">--</b></div>
+        <div class="sys-bar"><i id="sideMemBar"></i></div>
+        <div class="sys-row"><span>STATE</span><b id="sideState">待机</b></div>
+        <div class="sys-row"><span>UPTIME</span><b id="sideUptime">--</b></div>
+        <div class="sys-row"><span>ENGINE</span><b id="sideEngine">LOCAL</b></div>
+      </div>
+      <button class="btn ghost full" id="sideCheck">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5 6 12l8-9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+        运行环境自检
+      </button>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="top-left">
+        <button class="icon-btn menu-btn" id="menuBtn" aria-label="打开导航">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 9h14M2 13h10" stroke="currentColor" stroke-width="1.5"/></svg>
+        </button>
+        <div class="crumb">
+          <span id="pageKicker">SYSTEM / 01</span>
+          <h1 id="pageTitle">总览</h1>
+        </div>
+      </div>
+      <div class="top-right">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="外观与主色" title="外观与主色（设置 → 外观）">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.2a6.8 6.8 0 1 0 0 13.6c1.2 0 1.7-.9 1.2-1.8-.5-1 .1-2 1.3-2H13a2.9 2.9 0 0 0 2.9-2.9C15.9 5.2 12.8 2.2 9 2.2Z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6.1" cy="7.3" r="1.05" fill="currentColor"/><circle cx="9.4" cy="5.3" r="1.05" fill="currentColor"/><circle cx="12.2" cy="7.7" r="1.05" fill="currentColor"/></svg>
+        </button>
+        <div class="mem-chip" title="系统内存">
+          <span class="mem-chip-label">MEM</span>
+          <span class="mem-chip-bar"><i id="topMemBar"></i></span>
+          <b id="topMemText">--</b>
+        </div>
+        <div class="live" id="liveBox"><span class="live-dot" id="liveDot"></span><span id="liveText">连接中</span></div>
+        <div class="clock"><b id="clock">--:--</b><span id="dateText">----</span></div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ============================================================ 总览 -->
+      <section class="page active" id="page-overview" aria-labelledby="pageTitle">
+        <div class="hero">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span> PROJECT NODUS <em>v15</em></div>
+            <h2>从一句话<br>到一部电影<span class="accent">.</span></h2>
+            <p class="hero-sub">剧本、3D 资产、世界、高斯渲染、音频与成片，全链路在本地完成。每一步都可审阅，每一帧都受内存管家保护。</p>
+            <div class="hero-actions">
+              <button class="btn primary big" data-go="generate">
+                启动生成
+                <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M10 5l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+              </button>
+              <button class="btn" data-go="train">训练控制台</button>
+              <button class="btn ghost" data-go="crawl">抓取素材</button>
+            </div>
+            <div class="hero-meta">
+              <span>LOCAL-FIRST</span><span>HUMAN-IN-THE-LOOP</span><span>MEMORY GUARD</span>
+            </div>
+          </div>
+          <div class="hero-core" aria-hidden="true">
+            <div class="core-ring ring-a"></div>
+            <div class="core-ring ring-b"></div>
+            <div class="core-ring ring-c"></div>
+            <div class="core-cross"></div>
+            <div class="core-center"><b id="corePct">00</b><span>LOAD<br>METER</span></div>
+            <div class="core-tag t1">NODUS / CORE</div>
+            <div class="core-tag t2" id="coreTag">STANDBY</div>
+            <div class="core-tag t3">MEM <i id="coreMem">--</i></div>
+            <div class="core-tag t4">SSE <i id="coreSse">--</i></div>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <article class="kpi">
+            <div class="kpi-top"><span>可用内存</span><i data-icon="cpu"></i></div>
+            <b class="kpi-value" id="kpiMem">--</b>
+            <small id="kpiMemSub">总内存 --</small>
+            <div class="kpi-bar"><i id="kpiMemBar"></i></div>
+          </article>
+          <article class="kpi">
+            <div class="kpi-top"><span>活跃任务</span><i data-icon="pulse"></i></div>
+            <b class="kpi-value" id="kpiJobs">0</b>
+            <small id="kpiJobsSub">训练 0 · 生成 0 · 爬取 0</small>
+            <div class="kpi-dots" id="kpiJobDots"></div>
+          </article>
+          <article class="kpi">
+            <div class="kpi-top"><span>项目库</span><i data-icon="layers"></i></div>
+            <b class="kpi-value" id="kpiProjects">0</b>
+            <small id="kpiProjectsSub">本地项目</small>
+            <div class="kpi-spark"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </article>
+          <article class="kpi">
+            <div class="kpi-top"><span>最新成片</span><i data-icon="film"></i></div>
+            <b class="kpi-value small" id="kpiFilm">--</b>
+            <small id="kpiFilmSub">尚未生成</small>
+            <div class="kpi-bar"><i id="kpiFilmBar"></i></div>
+          </article>
+        </div>
+
+        <div class="overview-grid">
+          <section class="panel projects-panel">
+            <div class="panel-head">
+              <div><span class="panel-kicker">ARCHIVE / OUTPUTS</span><h3>最近项目</h3></div>
+              <div class="row-actions">
+                <button class="link" id="allProjectsBtn">全部项目 →</button>
+                <button class="link" data-go="generate">新建项目 +</button>
+              </div>
+            </div>
+            <div id="projectList" class="project-list"><div class="empty">还没有项目。先写一段剧本，生成第一部片子。</div></div>
+          </section>
+
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head">
+                <div><span class="panel-kicker">MEMORY GOVERNOR</span><h3>内存管家</h3></div>
+                <button class="mini-btn" id="releaseMem">释放缓存</button>
+              </div>
+              <div class="mem-big"><b id="memBig">--</b><span id="memBigSub">/ --</span></div>
+              <div class="seg-bar"><i id="memSeg"></i></div>
+              <div class="mem-meta">
+                <span>可用 <b id="memAvail">--</b></span>
+                <span>本服务 <b id="memRss">--</b></span>
+                <span>预算 <b id="memLevel">--</b></span>
+              </div>
+              <p class="mem-plan" id="memPlan">读取中…</p>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div><span class="panel-kicker">SIGNAL FEED</span><h3>实时动态</h3></div>
+                <button class="link" data-go="logs">全部日志 →</button>
+              </div>
+              <div class="mini-log" id="overviewLog"><div class="empty small">等待系统信号…</div></div>
+            </section>
+          </div>
+        </div>
+
+        <section class="panel check-panel">
+          <div class="panel-head">
+            <div><span class="panel-kicker">DIAGNOSTICS</span><h3>环境自检</h3></div>
+            <div class="row-actions"><span class="hint" id="checkStamp"></span><button class="mini-btn" id="runCheck">运行自检</button></div>
+          </div>
+          <pre id="checkReport" class="report">尚未运行自检。</pre>
+        </section>
+      </section>
+
+      <!-- ============================================================ 生成 -->
+      <section class="page" id="page-generate">
+        <div class="page-head">
+          <div><span class="kicker">PIPELINE / 02</span><h2>生成控制台</h2><p>一句话剧本进入本地管线；审阅门禁会在你勾选的环节停下来等你。</p></div>
+          <div class="head-side"><span class="pill" id="genStatePill">待机</span></div>
+        </div>
+
+        <div class="banner-stack" id="genBanners" hidden></div>
+
+        <div class="gen-layout">
+          <section class="panel form-panel">
+            <div class="panel-head">
+              <div><span class="panel-kicker">INPUT / SCRIPT</span><h3>剧本输入</h3></div>
+              <span class="counter" id="scriptCount">0 字</span>
+            </div>
+            <div class="field-row three">
+              <label class="field"><span>项目代号</span><input id="genProject" list="projectNames" value="default" maxlength="64" autocomplete="off"></label>
+              <datalist id="projectNames"></datalist>
+              <label class="field"><span>风格路由</span><select id="genStyle"></select></label>
+              <button class="btn small self-end" id="newProjectBtn">新建代号</button>
+            </div>
+
+            <div class="script-toolbar">
+              <button class="mini-btn" id="importScript">导入文件</button>
+              <button class="mini-btn" id="demoScript">载入示例</button>
+              <button class="mini-btn" id="clearScript">清空</button>
+              <span class="hint">.txt / .md / .docx · 也支持把文件拖进文本框</span>
+            </div>
+            <textarea id="scriptInput" class="script-input" spellcheck="false" placeholder="描述你想拍的片子：人物、场景、冲突、结尾。&#10;&#10;例：暴雨夜，一名维修机器人的学徒在废弃的港口发现了一台仍在播放旧电影的设备。"></textarea>
+
+            <div class="review-inline">
+              <div class="review-inline-head">
+                <span>审阅门禁</span>
+                <button class="link" data-go="review">完整配置 →</button>
+              </div>
+              <div id="genReviewChips" class="chips"></div>
+              <p class="hint">未勾选的环节自动通过。勾选后，生成会在安全点暂停并等待“通过 / 编辑 / 打回”。</p>
+            </div>
+
+            <div class="preset-bar">
+              <div class="preset-head">
+                <span>生成预设</span>
+                <span class="hint" id="genPresetNow">读取当前参数…</span>
+              </div>
+              <div class="chips" id="genPresets"></div>
+              <div class="param-chips" id="genParams"></div>
+              <p class="hint" id="genPresetHint">预设写入 cfg.yaml，下一次生成生效；正在运行的任务不会中途换档。</p>
+            </div>
+
+            <div class="gen-actions">
+              <button class="btn primary big" id="genStart">
+                <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3.5 14 9l-9 5.5v-11Z" fill="currentColor"/></svg>
+                开始生成
+              </button>
+              <button class="btn" id="genPause">暂停</button>
+              <button class="btn" id="genResume">从检查点恢复</button>
+              <button class="btn danger" id="genStop">停止</button>
+            </div>
+            <div class="alert" id="genAlert" hidden></div>
+          </section>
+
+          <div class="stack">
+            <section class="panel player-panel">
+              <div class="panel-head">
+                <div><span class="panel-kicker">OUTPUT / SCREEN</span><h3 id="genOutputTitle">成片预览</h3></div>
+                <span class="pill" id="genOutputMeta">NO SIGNAL</span>
+              </div>
+              <div class="run-deck" id="genRunDeck">
+                <div class="run-cell"><span>运行时长</span><b id="genElapsed">--</b></div>
+                <div class="run-cell"><span>预计剩余</span><b id="genEta">--</b></div>
+                <div class="run-cell wide"><span>当前环节</span><b id="genStageNow">待机</b></div>
+                <div class="run-cell"><span>长片 / 检查点</span><b id="genCkpt">--</b></div>
+              </div>
+              <div class="player" id="playerBox">
+                <video id="moviePlayer" controls playsinline preload="metadata"></video>
+                <div class="player-empty" id="playerEmpty">
+                  <span class="scope"></span>
+                  <b>NO SIGNAL</b>
+                  <p>完成一次生成后，成片会在这里自动出现。</p>
+                </div>
+                <div class="player-error" id="playerError" hidden>
+                  <span class="scope"></span>
+                  <b>无法在此浏览器播放</b>
+                  <p>该成片可能是 H.265/HEVC 编码。可以下载原片播放，或在「设置 → 视频编码器」切换为 h264 后重新生成。</p>
+                  <button class="mini-btn" id="playerDownload" type="button">下载成片</button>
+                </div>
+              </div>
+              <div class="progress-row">
+                <span>PROGRESS</span>
+                <div class="progress"><i id="genProgressBar"></i></div>
+                <b id="genProgressText">0%</b>
+              </div>
+              <div class="pipeline" id="genPipeline"></div>
+              <div class="row-actions">
+                <button class="mini-btn" id="openProjectDir">打开项目目录</button>
+                <button class="mini-btn" id="openOutputDir">打开输出目录</button>
+                <button class="mini-btn" id="genMovieDownload" hidden>下载成片</button>
+                <span class="hint" id="genResPlan"></span>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div><span class="panel-kicker">LIVE FEED</span><h3>生成日志</h3></div>
+                <button class="link" data-go="logs">展开 →</button>
+              </div>
+              <div class="mini-log tall" id="genLog"><div class="empty small">等待生成进程…</div></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head">
+                <div><span class="panel-kicker">MATERIALIZED</span><h3>本次资产</h3></div>
+                <span class="hint" id="genAssetCount">0 项</span>
+              </div>
+              <div class="asset-strip" id="genAssets"><div class="empty small">资产会在生成过程中出现。</div></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ 训练 -->
+      <section class="page" id="page-train">
+        <div class="page-head">
+          <div><span class="kicker">TRAINING / 03</span><h2>训练监控</h2><p>11 个阶段顺序训练；低内存机器会自动收紧 batch、workers 与分辨率。</p></div>
+          <div class="head-side wrap">
+            <span class="pill" id="trainStatePill">待机</span>
+            <button class="btn primary" id="trainStart">开始训练</button>
+            <button class="btn" id="trainStop">安全停止</button>
+            <button class="btn danger" id="trainForce">强制结束</button>
+          </div>
+        </div>
+
+        <div class="banner-stack" id="trainBanner" hidden></div>
+
+        <div class="train-layout">
+          <section class="panel">
+            <div class="panel-head">
+              <div><span class="panel-kicker">STAGE RAIL</span><h3>训练阶段</h3></div>
+              <span class="hint" id="trainStageMeta">--</span>
+            </div>
+            <div class="stage-rail" id="stageRail"></div>
+            <div class="train-summary">
+              <div><span>当前阶段</span><b id="trainModel">--</b></div>
+              <div><span>EPOCH</span><b id="trainEpoch">--</b></div>
+              <div><span>最新 LOSS</span><b id="trainLoss">--</b></div>
+              <div><span>进程 PID</span><b id="trainPid">--</b></div>
+            </div>
+          </section>
+
+          <section class="panel chart-panel">
+            <div class="panel-head">
+              <div><span class="panel-kicker">LOSS TELEMETRY</span><h3>损失曲线</h3></div>
+              <div class="row-actions">
+                <button class="mini-btn" id="chartLog">LOG</button>
+                <button class="mini-btn" id="chartClear">清屏</button>
+              </div>
+            </div>
+            <canvas id="lossChart"></canvas>
+            <div id="lossLegend" class="legend"></div>
+          </section>
+
+          <section class="panel log-panel">
+            <div class="panel-head">
+              <div><span class="panel-kicker">STDOUT</span><h3>训练日志</h3></div>
+              <button class="link" data-go="logs">全部日志 →</button>
+            </div>
+            <div class="mini-log xl" id="trainLog"><div class="empty small">等待训练进程…</div></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ============================================================ 资产 -->
+      <section class="page" id="page-assets">
+        <div class="page-head">
+          <div><span class="kicker">ASSETS / 04</span><h2>资产库</h2><p>3D 高斯、STL 网格、参考图与训练素材。STL 可在浏览器里直接旋转查看。</p></div>
+          <div class="head-side"><span class="pill" id="assetCountPill">0 FILES</span></div>
+        </div>
+
+        <div class="asset-filters panel">
+          <label class="field inline"><span>范围</span>
+            <select id="assetScope">
+              <option value="project">项目资产</option>
+              <option value="data">抓取素材</option>
+            </select>
+          </label>
+          <label class="field inline" id="assetProjectWrap"><span>项目</span><select id="assetProject"></select></label>
+          <div class="tabs" id="assetKinds">
+            <button class="active" data-kind="all" data-label="全部">全部</button>
+            <button data-kind="stl" data-label="STL">STL</button>
+            <button data-kind="gauss" data-label="高斯">高斯</button>
+            <button data-kind="image" data-label="图片">图片</button>
+            <button data-kind="video" data-label="视频">视频</button>
+            <button data-kind="audio" data-label="音频">音频</button>
+          </div>
+          <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="m10.5 10.5 3 3" stroke="currentColor"/></svg><input id="assetSearch" placeholder="搜索文件名…"></label>
+          <button class="mini-btn" id="assetRefresh">刷新</button>
+        </div>
+
+        <div id="assetGrid" class="asset-grid"></div>
+        <div class="asset-foot">
+          <span class="hint" id="assetShownMeta"></span>
+          <button class="btn ghost full" id="assetMore" hidden>加载更多</button>
+        </div>
+
+        <section class="panel asset-feedback" id="assetFeedbackPanel">
+          <div>
+            <span class="panel-kicker">FEEDBACK LOOP</span>
+            <h3>给生成进程的修改意见</h3>
+            <p class="hint">生成在等待反馈时会读取这条消息；输入“确认”可结束当前迭代。</p>
+          </div>
+          <div class="feedback-row">
+            <input id="assetFeedback" placeholder="例如：左臂过细，场景亮度再低一点">
+            <button class="btn" id="assetFeedbackSend">提交反馈</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- ============================================================ 爬取 -->
+      <section class="page" id="page-crawl">
+        <div class="page-head">
+          <div><span class="kicker">INGEST / 05</span><h2>数据爬取</h2><p>多来源搜索、去重、断点续跑、配额与反爬状态统一在这里编排。</p></div>
+          <div class="head-side"><span class="pill" id="crawlStatePill">待机</span></div>
+        </div>
+
+        <div class="crawl-layout">
+          <section class="panel">
+            <div class="panel-head"><div><span class="panel-kicker">SEARCH MATRIX</span><h3>抓取任务</h3></div><span class="hint" id="crawlReportAge"></span></div>
+            <label class="field"><span>关键词（逗号分隔）</span><input id="crawlKeywords" placeholder="电影 4K, 风景, 动作"></label>
+
+            <div class="mode-switch" id="crawlMode">
+              <button class="active" data-mode="video">长视频</button>
+              <button data-mode="assets">图片 / 素材</button>
+            </div>
+
+            <div class="field">
+              <span>来源</span>
+              <div class="checks" id="crawlSources"></div>
+            </div>
+
+            <div class="field-row">
+              <label class="field"><span>每关键词上限</span><input id="crawlLimit" type="number" value="40" min="1" max="5000"></label>
+              <label class="check-line"><input id="crawlForce" type="checkbox"><span>强制重爬（忽略增量间隔）</span></label>
+            </div>
+
+            <div class="gen-actions">
+              <button class="btn primary big" id="crawlStart">开始爬取</button>
+              <button class="btn danger" id="crawlStop">停止</button>
+            </div>
+            <p class="hint" id="crawlHint">遵守 robots.txt；遇到验证码 / 登录墙会停用该来源，不做绕过。</p>
+          </section>
+
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head"><div><span class="panel-kicker">REPORT</span><h3>爬取遥测</h3></div><button class="mini-btn" id="crawlReportReload">刷新</button></div>
+              <div class="stat-grid" id="crawlStats"></div>
+              <pre id="crawlReport" class="report small">尚无报告。</pre>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><div><span class="panel-kicker">LIVE FEED</span><h3>爬取日志</h3></div><button class="link" data-go="logs">全部 →</button></div>
+              <div class="mini-log tall" id="crawlLog"><div class="empty small">等待爬取进程…</div></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ 审阅 -->
+      <section class="page" id="page-review">
+        <div class="page-head">
+          <div><span class="kicker">HUMAN GATES / 06</span><h2>审阅中心</h2><p>生成只在你勾选的环节停下。通过、编辑后通过，或附上意见打回重生成。</p></div>
+          <div class="head-side"><span class="pill hot" id="reviewStatePill">无待审阅</span></div>
+        </div>
+
+        <div class="review-layout">
+          <section class="panel review-main">
+            <div class="panel-head">
+              <div><span class="panel-kicker">PENDING GATE</span><h3 id="reviewTitle">暂无待审阅环节</h3></div>
+              <div class="review-head-meta">
+                <span class="hint" id="reviewWait"></span>
+                <span class="hint" id="reviewRound"></span>
+              </div>
+            </div>
+            <div id="reviewEmpty" class="review-empty">
+              <div class="radar"><i></i><i></i><i></i><span></span></div>
+              <b>ALL CLEAR</b>
+              <p>生成到被勾选的环节时，预览会自动出现在这里。</p>
+            </div>
+            <div id="reviewBody" class="review-body hidden">
+              <div id="reviewPreview" class="review-preview"></div>
+              <label class="field" id="reviewEditWrap">
+                <span>可编辑产物（文本 / JSON）</span>
+                <textarea id="reviewEdit" class="script-input short" spellcheck="false"></textarea>
+              </label>
+              <label class="field"><span>打回意见（会交给生成进程重做该环节）</span><input id="reviewFeedback" placeholder="例如：镜头太暗，角色比例不对，重做这一段"></label>
+              <div class="gen-actions">
+                <button class="btn primary" id="reviewApprove">通过</button>
+                <button class="btn" id="reviewEditBtn">以编辑内容通过</button>
+                <button class="btn danger" id="reviewReject">打回重生成</button>
+              </div>
+            </div>
+          </section>
+
+          <div class="stack">
+            <section class="panel">
+              <div class="panel-head"><div><span class="panel-kicker">GATE SET</span><h3>审阅环节</h3></div><span class="hint" id="reviewGateMeta">11 个可选</span></div>
+              <div id="reviewStageChips" class="chips vertical"></div>
+              <button class="btn full" id="reviewStagesSave">保存预选</button>
+              <p class="hint">空选 = 全部自动通过。设置会写回 cfg.yaml，并同步到下一次生成。</p>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><div><span class="panel-kicker">DECISIONS</span><h3>裁决历史</h3></div></div>
+              <div id="reviewHistory" class="timeline"><div class="empty small">还没有裁决记录。</div></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ 日志 -->
+      <section class="page" id="page-logs">
+        <div class="page-head">
+          <div><span class="kicker">TELEMETRY / 07</span><h2>日志控制台</h2><p>训练、生成、爬取与系统的实时信号。SSE 断线后会自动续传。</p></div>
+          <div class="head-side"><span class="pill" id="logLivePill">LIVE</span></div>
+        </div>
+
+        <section class="panel log-console-panel">
+          <div class="log-toolbar">
+            <div class="tabs" id="logFilters">
+              <button class="active" data-filter="all" data-label="全部">全部</button>
+              <button data-filter="train" data-label="训练">训练</button>
+              <button data-filter="gen" data-label="生成">生成</button>
+              <button data-filter="crawl" data-label="爬取">爬取</button>
+              <button data-filter="system" data-label="系统">系统</button>
+            </div>
+            <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="m10.5 10.5 3 3" stroke="currentColor"/></svg><input id="logSearch" placeholder="搜索日志…"></label>
+            <label class="check-line"><input id="logFollow" type="checkbox" checked><span>自动滚动</span></label>
+            <label class="check-line"><input id="logOnlyProblems" type="checkbox"><span>仅错误/警告</span></label>
+            <button class="mini-btn" id="logJump">跳到最新</button>
+            <button class="mini-btn" id="logDownload">下载</button>
+            <button class="mini-btn" id="logClear">清屏</button>
+          </div>
+          <div id="logConsole" class="log-console" role="log" aria-live="polite"></div>
+          <div class="log-status"><span id="logCount">0 行</span><span id="logProblems">错误 0 · 警告 0</span><span>SSE · /api/events</span></div>
+        </section>
+      </section>
+
+      <!-- ============================================================ 设置 -->
+      <section class="page" id="page-settings">
+        <div class="page-head">
+          <div><span class="kicker">CONFIG / 08</span><h2>系统设置</h2><p>常用项可视化编辑，高级项直接改 YAML。保存前都会走 cfg 校验。</p></div>
+          <div class="head-side"><button class="btn primary" id="settingsSave">保存常用设置</button></div>
+        </div>
+
+        <section class="panel appearance-panel" id="appearancePanel">
+          <div class="panel-head">
+            <div><span class="panel-kicker">APPEARANCE / ACCENT</span><h3>主色与外观</h3></div>
+            <div class="row-actions">
+              <span class="pill" id="accentContrast" title="主色在深色面板上的对比度">CONTRAST --</span>
+              <button class="mini-btn" id="accentReset" type="button">恢复默认紫</button>
+            </div>
+          </div>
+          <div class="appearance-grid">
+            <div>
+              <span class="field-label">预设色板</span>
+              <div class="swatches" id="accentSwatches"></div>
+              <label class="field accent-custom">
+                <span>自定义取色</span>
+                <div class="accent-custom-row">
+                  <input type="color" id="accentPicker" value="#8e7cff" aria-label="选择主色">
+                  <input type="text" id="accentHex" value="#8E7CFF" spellcheck="false" maxlength="7" aria-label="主色 HEX">
+                </div>
+              </label>
+              <p class="hint">主色仅用于控件、描边、进度与图表强调；成功 / 警告 / 错误 / 待审阅使用固定语义色。选择会立即预览并保存在本机浏览器。</p>
+              <p class="hint" id="accentCfgHint"></p>
+            </div>
+            <div class="appearance-preview" aria-label="主色预览">
+              <div class="preview-cap"><span>PREVIEW</span><span id="accentHexLabel">#8E7CFF</span></div>
+              <div class="preview-swatches"><i></i><i></i><i></i><i></i></div>
+              <div class="preview-actions">
+                <button class="btn primary small" type="button">主操作</button>
+                <button class="btn small" type="button">次操作</button>
+                <button class="btn primary small" type="button" disabled>禁用</button>
+              </div>
+              <div class="preview-states">
+                <span class="pill hot">运行中</span>
+                <span class="pill review">待审阅</span>
+                <span class="pill ok">完成</span>
+                <span class="pill warn">警告</span>
+                <span class="pill bad">错误</span>
+              </div>
+              <p class="preview-note">语义色不随主色变化。</p>
+            </div>
+          </div>
+        </section>
+
+        <div class="settings-layout">
+          <nav class="panel settings-nav" id="settingsNav" aria-label="设置分区"></nav>
+          <section class="panel settings-body">
+            <div class="panel-head"><div><span class="panel-kicker">PARAMETERS</span><h3 id="settingsSectionTitle">生成</h3></div><span class="hint" id="settingsDirty">已同步</span></div>
+            <div id="settingsFields" class="settings-fields"></div>
+          </section>
+        </div>
+
+        <section class="panel yaml-panel">
+          <div class="panel-head">
+            <div><span class="panel-kicker">ADVANCED</span><h3>cfg.yaml 高级编辑</h3></div>
+            <span class="hint" id="settingsPath">--</span>
+          </div>
+          <textarea id="settingsYaml" class="yaml-editor" spellcheck="false" placeholder="加载中…"></textarea>
+          <div class="row-actions">
+            <button class="btn" id="yamlSave">校验并保存 YAML</button>
+            <span class="hint" id="yamlStatus"></span>
+          </div>
+        </section>
+
+        <section class="panel service-panel">
+          <div class="panel-head"><div><span class="panel-kicker">SERVICE</span><h3>Web 服务</h3></div><span class="pill" id="serviceState">RUNNING</span></div>
+          <div class="service-grid">
+            <div><span>地址</span><b id="serviceUrl">--</b></div>
+            <div><span>配置</span><b id="serviceCfg">--</b></div>
+            <div><span>版本</span><b id="serviceVersion">--</b></div>
+            <div><span>当前任务</span><b id="serviceJobs">--</b></div>
+          </div>
+          <div class="row-actions">
+            <button class="mini-btn" id="serviceCheck">运行自检</button>
+            <button class="mini-btn danger-text" id="serviceShutdown">退出 Web 服务</button>
+            <span class="hint">退出后浏览器页面会断开；下次用 <code>python main.py</code> 重新启动。</span>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-left"><span class="status-dot" id="footDot"></span><span id="footConn">正在连接本地服务…</span><span class="sep"></span><span id="footUrl">--</span></div>
+      <div class="status-right"><span>快捷键 1–8 切页</span><span class="sep"></span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 生成</span><span class="sep"></span><span id="footClock">--:--:--</span></div>
+    </footer>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+<div id="modalRoot"></div>
+<input type="file" id="filePicker" accept=".txt,.md,.docx" hidden>
+
+<script src="/static/stl.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
