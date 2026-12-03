@@ -24,6 +24,73 @@ from utils import overlap_blend
 
 # ---------------------------------------------------------------- 视频流匹配超分
 
+# 空间分块默认块长（HR 像素）：c×T×256×256（c=64,T=8）约 134MB，8K 时可封顶激活。
+_SR_DEFAULT_TILE = 256
+# 块边「无效带」宽度（HR 像素）：conv 在块边界用零填充，距块边小于感受野半径的
+# 像素会被邻块内部覆盖，这里把它们权重压到 eps，只让远离块边的像素按斜坡融合。
+# 该架构感受野半径约 26px（3×3 卷积链 + 一次 stride-2 下采样 + 一次转置卷积），取 32。
+_SR_TILE_MARGIN = 32
+_SR_FEATHER_EPS = 1e-3
+
+
+def _even(n: int, lo: int = 0) -> int:
+    """向下取偶数（≥ lo）：stride-2 下采样/上采样要求块长/步长/起点都是偶数。"""
+    n = int(n)
+    n -= n % 2
+    return max(int(lo), n)
+
+
+def _tile_starts(size: int, tile: int, overlap: int) -> list[int]:
+    """一维块起点：块长 tile（末块贴边），步长 tile-overlap（偶数）。"""
+    tile = min(int(tile), int(size))
+    if tile >= size:
+        return [0]
+    step = max(2, tile - int(overlap))
+    starts = list(range(0, size - tile, step))
+    if starts[-1] + tile < size:
+        starts.append(size - tile)
+    return starts
+
+
+def _feather_1d(n: int, overlap: int, left_ok: bool, right_ok: bool,
+                device, dtype, margin: int = 0, eps: float = 0.0) -> torch.Tensor:
+    """一维羽化权重：有相邻块的边先压到 eps（无效带），再线性斜坡升到 1。
+    贴图像边的一侧保持 1（与整帧的零填充边界一致）。
+
+    `margin`=0 时退化为纯斜坡（旧行为）。融合按 `out/acc` 归一化，所以只要每个
+    像素至少被一个「无效带之外」的块覆盖，结果就与整帧一致（无接缝台阶）。
+    """
+    w = torch.ones(n, device=device, dtype=dtype)
+    o = min(int(overlap), n // 2)
+    if o > 0:
+        m = min(int(margin), o // 2)
+        ramp = torch.linspace(0.0, 1.0, o - m + 2, device=device, dtype=dtype)[1:-1]
+        if left_ok:
+            if m > 0:
+                w[:m] = eps
+            w[m:o] = ramp
+        if right_ok:
+            if m > 0:
+                w[-m:] = eps
+                w[-o:-m] = ramp.flip(0)
+            else:
+                w[-o:] = ramp.flip(0)
+    return w
+
+
+class PixelNorm(nn.LayerNorm):
+    """逐像素通道归一化：把 (N,C,H,W) 当成 N·H·W 个 C 维 token 做 LayerNorm。
+
+    为什么不能用 GroupNorm：GroupNorm 的均值/方差在整幅 H×W 上统计，SR 在 8K
+    下按空间分块推理时统计范围会缩到块内，分块结果与整帧不一致（块间色偏/接缝）。
+    LayerNorm 只跨通道统计、不跨空间，因此与分块大小无关，分块严格等价。
+    state_dict 键名/形状与 GroupNorm 的 weight/bias 相同（本仓库为从零训练，无预训练权重）。
+    """
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return super().forward(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+
+
 class SpaceTimeBlock(nn.Module):
     """2D 空间残差 + 时间自注意力；use_moe=True 附加 MoE 通道混合（风格特化）。
 
@@ -31,17 +98,18 @@ class SpaceTimeBlock(nn.Module):
     (B·H·W, T, C) 必然 OOM）：
     - 时间注意力按**空间位置分块**（attn_max_positions）逐块计算，块间无交互；
     - MoE 按 **token 数分块**（moe_max_tokens）逐块计算，负载均衡损失按样本数加权。
-    两者都只是把同一算子切片执行，数值结果与整块计算一致（无状态算子）。
+    两者都只是把同一算子切片执行，数值结果与整块计算一致（无状态算子）；
+    归一化用 PixelNorm（逐像素、不跨空间统计），否则 8K 空间分块会改变统计范围。
     """
 
     def __init__(self, ch: int, time_dim: int, n_head: int = 4,
                  use_moe: bool = False, moe_kw: dict | None = None,
                  attn_max_positions: int = 4096, moe_max_tokens: int = 16384):
         super().__init__()
-        self.norm1 = nn.GroupNorm(8, ch)
+        self.norm1 = PixelNorm(ch)
         self.conv1 = nn.Conv2d(ch, ch, 3, padding=1)
         self.time_proj = nn.Linear(time_dim, 2 * ch)
-        self.norm2 = nn.GroupNorm(8, ch)
+        self.norm2 = PixelNorm(ch)
         self.conv2 = nn.Conv2d(ch, ch, 3, padding=1)
         self.t_attn = nn.MultiheadAttention(ch, n_head, batch_first=True)
         self.t_norm = nn.LayerNorm(ch)
@@ -126,10 +194,27 @@ class VideoSRFlow(nn.Module):
         self.aux_weight = 0.01
 
     def forward(self, x_t: torch.Tensor, lr_up: torch.Tensor, t: torch.Tensor,
-                style=None, return_aux: bool = False):
-        """x_t: (B,T,3,H,W) 含噪 HR；lr_up: 同尺寸上采样 LR；输出预测速度 v。"""
+                style=None, return_aux: bool = False,
+                tile: int = 0, tile_overlap: int = 0):
+        """x_t: (B,T,3,H,W) 含噪 HR；lr_up: 同尺寸上采样 LR；输出预测速度 v。
+
+        tile>0 且 H/W 超过 tile 时走空间分块（块内整算、重叠羽化融合），
+        把 c×T×tile×tile 的激活按块封顶；tile=0 或图像小于块时行为与旧实现一致。
+        """
         B, T, C, H, W = x_t.shape
         t_emb = self.time_emb(t)
+        # 注意：tile=0 表示不走分块，_even 不能把 0 抬到 4（否则默认路径会误入分块）
+        tile, overlap = _even(tile), _even(tile_overlap)
+        if tile > 0 and (H > tile or W > tile):
+            return self._forward_tiled(x_t, lr_up, t_emb, style, tile, overlap,
+                                       return_aux)
+        out, aux = self._forward_core(x_t, lr_up, t_emb, style)
+        return (out, aux) if return_aux else out
+
+    def _forward_core(self, x_t: torch.Tensor, lr_up: torch.Tensor,
+                      t_emb: torch.Tensor, style):
+        """整帧前向（不做任何切片）：返回 (v_pred, moe_aux)。"""
+        B, T, C, H, W = x_t.shape
         h = torch.cat([x_t, lr_up], dim=2).reshape(B * T, C * 2, H, W)
         h0 = self.inp(h).reshape(B, T, -1, H, W)
         h1, _ = self.b1(h0, t_emb)
@@ -140,6 +225,65 @@ class VideoSRFlow(nn.Module):
         u, _ = self.b3(self.fuse(torch.cat([u, h1], dim=2).reshape(B * T, -1, H, W))
                        .reshape(B, T, -1, H, W), t_emb)
         out = self.out(u.reshape(B * T, -1, H, W)).reshape(B, T, 3, H, W)
+        return out, aux
+
+    def _forward_tiled(self, x_t: torch.Tensor, lr_up: torch.Tensor,
+                       t_emb: torch.Tensor, style, tile: int, overlap: int,
+                       return_aux: bool) -> torch.Tensor:
+        """空间分块前向：块长 tile（偶数）+ 重叠 overlap + 羽化权重归一化融合。
+
+        逐行带累加（只保留当前带 + 与下一带的重叠行），所以除了最终输出张量，
+        中间缓冲约为 (B,T,3,tile,W)，不随 H·W 增长。
+        块的起点都是偶数，下采样网格与整帧一致；块边界的 conv 零填充误差落在
+        羽化权重≈0 的最外缘，由相邻块的内部像素覆盖（overlap ≥ 感受野）。
+        """
+        B, T, _, H, W = x_t.shape
+        th, tw = min(tile, H), min(tile, W)
+        out = x_t.new_zeros(B, T, 3, H, W)
+        ys = _tile_starts(H, th, overlap)
+        xs = _tile_starts(W, tw, overlap)
+        buf_o = x_t.new_zeros(B, T, 3, th, W)
+        buf_a = x_t.new_zeros(B, T, 1, th, W)
+        base = ys[0]
+        aux_sum = x_t.new_zeros(())
+        aux_area = 0
+
+        def flush(upto: int) -> None:
+            n = upto - base
+            out[..., base:upto, :] = buf_o[..., :n, :] / buf_a[..., :n, :].clamp_min(1e-6)
+
+        for y0 in ys:
+            if y0 > base:
+                n = y0 - base
+                flush(y0)
+                pad = buf_o.new_zeros(B, T, 3, n, W)
+                buf_o = torch.cat([buf_o[..., n:, :], pad], dim=-2)
+                pad_a = buf_a.new_zeros(B, T, 1, n, W)
+                buf_a = torch.cat([buf_a[..., n:, :], pad_a], dim=-2)
+                base = y0
+            y1 = min(y0 + th, H)
+            hh = y1 - y0
+            wy = _feather_1d(hh, overlap, y0 > 0, y1 < H,
+                             x_t.device, x_t.dtype,
+                             margin=_SR_TILE_MARGIN, eps=_SR_FEATHER_EPS
+                             ).view(1, 1, 1, hh, 1)
+            for x0 in xs:
+                x1 = min(x0 + tw, W)
+                ww = x1 - x0
+                wx = _feather_1d(ww, overlap, x0 > 0, x1 < W,
+                                 x_t.device, x_t.dtype,
+                                 margin=_SR_TILE_MARGIN, eps=_SR_FEATHER_EPS
+                                 ).view(1, 1, 1, 1, ww)
+                wt = wy * wx
+                v, aux = self._forward_core(x_t[..., y0:y1, x0:x1],
+                                            lr_up[..., y0:y1, x0:x1], t_emb, style)
+                o = y0 - base
+                buf_o[..., o:o + hh, x0:x1] += v * wt
+                buf_a[..., o:o + hh, x0:x1] += wt
+                aux_sum = aux_sum + aux * (hh * ww)
+                aux_area += hh * ww
+        flush(H)
+        aux = aux_sum / max(aux_area, 1)
         return (out, aux) if return_aux else out
 
     def training_loss(self, hr: torch.Tensor, lr: torch.Tensor, flow: RectifiedFlow,
@@ -153,8 +297,12 @@ class VideoSRFlow(nn.Module):
 
     @torch.no_grad()
     def upscale_video(self, lr: torch.Tensor, flow: RectifiedFlow, steps: int = 8,
-                      overlap: int = 2, style: torch.Tensor | None = None) -> torch.Tensor:
-        """滑动窗口处理整段视频：lr (T,3,H,W) -> hr (T,3,2H,2W)。重叠区线性混合。"""
+                      overlap: int = 2, style: torch.Tensor | None = None,
+                      tile: int = 0, tile_overlap: int = 0) -> torch.Tensor:
+        """滑动窗口处理整段视频：lr (T,3,H,W) -> hr (T,3,2H,2W)。重叠区线性混合。
+
+        tile>0 时每个窗口内部再走空间分块（见 `forward`），每步激活被封顶。
+        """
         T = lr.shape[0]
         out: torch.Tensor | None = None
         for s in range(0, T, self.window - overlap):
@@ -163,33 +311,65 @@ class VideoSRFlow(nn.Module):
                 break
             if chunk.shape[0] < self.window:
                 chunk = torch.cat([chunk, chunk[-1:].expand(self.window - chunk.shape[0], -1, -1, -1)], 0)
-            hr_chunk = self._flow_sample(chunk.unsqueeze(0), flow, steps, style).squeeze(0)
+            hr_chunk = self._flow_sample(chunk.unsqueeze(0), flow, steps, style,
+                                         tile=tile, tile_overlap=tile_overlap).squeeze(0)
             out = hr_chunk if out is None else overlap_blend(out, hr_chunk, overlap)
         if out is None:
             return lr
         return out[:T]  # 裁掉末窗口补齐的帧，保持时长相等
 
     def _flow_sample(self, lr: torch.Tensor, flow: RectifiedFlow, steps: int,
-                     style) -> torch.Tensor:
+                     style, tile: int = 0, tile_overlap: int = 0) -> torch.Tensor:
         lr_up = F.interpolate(lr.reshape(-1, *lr.shape[2:]), scale_factor=2,
                               mode="bicubic", align_corners=False).reshape(
             lr.shape[0], lr.shape[1], 3, lr.shape[3] * 2, lr.shape[4] * 2)
 
         def fwd(x_t, t_scalar, **_):
             tt = torch.full((lr.shape[0],), float(t_scalar), device=lr.device)
-            return self(x_t, lr_up, tt, style=style)
+            # 噪声/flow 状态保持整帧（RectifiedFlow 的 x 不切块），只把单步 denoiser 分块
+            return self(x_t, lr_up, tt, style=style, tile=tile,
+                        tile_overlap=tile_overlap)
 
         return flow.sample(fwd, lr_up.shape, steps=steps, device=lr.device).clamp(0, 1)
 
 
 class CascadeSR(nn.Module):
-    """级联超分：1080p→…→最高 16K（v15：按镜头自适应决定跑前 k 级）。"""
+    """级联超分：1080p→…→最高 16K（v15：按镜头自适应决定跑前 k 级）。
+
+    空间分块（8K 内存）：
+    - tile_mode="off"：整帧推理（旧行为）；
+    - "auto"（默认）：某一级的**输出**长边 > tile_threshold 时该级分块，否则整帧
+      （所以 1080p→4K 级不分块，4K→8K 级分块），小分辨率行为与旧实现一致；
+    - "on"：该级输出长边 > tile 就分块（强制）。
+    """
 
     def __init__(self, base_ch: int = 64, window: int = 8, n_stages: int = 4,
-                 moe_kw: dict | None = None):
+                 moe_kw: dict | None = None, tile_mode: str = "auto",
+                 tile_size: int = _SR_DEFAULT_TILE, tile_overlap: int = 64,
+                 tile_threshold: int = 4096):
         super().__init__()
         self.stages = nn.ModuleList(
             VideoSRFlow(base_ch, window, moe_kw) for _ in range(n_stages))
+        mode = str(tile_mode or "auto").lower()
+        if mode not in ("auto", "on", "off"):
+            raise ValueError(
+                f"sr.tile_mode={tile_mode!r} 不是允许值 ['auto', 'on', 'off']")
+        self.tile_mode = mode
+        self.tile_size = _even(tile_size or _SR_DEFAULT_TILE)
+        self.tile_overlap = _even(tile_overlap)
+        self.tile_threshold = max(0, int(tile_threshold))
+
+    def tile_plan(self, h: int, w: int) -> tuple[int, int]:
+        """按该级输入尺寸决定 (tile, overlap)；tile=0 表示整帧（旧行为）。"""
+        if self.tile_mode == "off":
+            return 0, 0
+        long_out = 2 * max(int(h), int(w))          # 该级输出长边（每级 ×2）
+        if self.tile_mode == "auto" and long_out <= self.tile_threshold:
+            return 0, 0
+        # 步长 tile-overlap 至少 2 像素；重叠需 ≥ 2×无效带（默认 32+32）才能保证
+        # 每个像素都被某个块「无效带之外」覆盖（否则块边误差会漏进融合）。
+        overlap = min(self.tile_overlap, self.tile_size - 2)
+        return self.tile_size, max(0, overlap)
 
     @torch.no_grad()
     def forward(self, frames: torch.Tensor, flow: RectifiedFlow, steps: int = 8,
@@ -207,7 +387,9 @@ class CascadeSR(nn.Module):
                     f"（此前会静默少跑，输出分辨率与档位不符）")
             stages = list(self.stages[:k])
         for stage in stages:
-            x = stage.upscale_video(x, flow, steps, style=style)
+            tile, overlap = self.tile_plan(x.shape[-2], x.shape[-1])
+            x = stage.upscale_video(x, flow, steps, style=style,
+                                    tile=tile, tile_overlap=overlap)
         return x
 
 
@@ -469,3 +651,35 @@ def apply_lut(frames: torch.Tensor, lut: torch.Tensor, lut_size: int | None = No
     grid = grid[..., [2, 1, 0]]
     out = F.grid_sample(lut_vol, grid, mode="bilinear", align_corners=True)
     return out.reshape(B, 3, T, H, W).permute(0, 2, 1, 3, 4).clamp(0, 1)
+
+
+# 流式调色的长边阈值（对应 8K 档）：低于该值整帧应用，行为与旧实现完全一致。
+_LUT_STREAM_LONG_SIDE = 4096
+# 每次处理的行数：单带 grid 约 1·rows·W·3·4B（8K 宽 7680、512 行 ≈ 47MB）。
+_LUT_STREAM_ROWS = 512
+
+
+def apply_lut_streamed(frames: torch.Tensor, lut: torch.Tensor, lut_size: int | None = None,
+                       mode: str = "auto", long_side: int = _LUT_STREAM_LONG_SIDE,
+                       rows: int = _LUT_STREAM_ROWS) -> torch.Tensor:
+    """按行带流式应用 3D LUT（8K 显存封顶）。
+
+    - "off"：整帧一次 grid_sample（旧行为）；
+    - "auto"（默认）：仅当长边 ≥ long_side（8K 档）才流式，小分辨率与旧行为一致；
+    - "on"：H > rows 时强制按行带分块。
+    行带之间互不影响（grid_sample 逐像素），结果与整帧 `apply_lut` 一致。
+    """
+    m = str(mode or "auto").lower()
+    if m not in ("auto", "on", "off"):
+        raise ValueError(f"stream_window={mode!r} 不是允许值 ['auto', 'on', 'off']")
+    H = int(frames.shape[-2])
+    if m == "off" or (m == "auto" and max(int(frames.shape[-2]), int(frames.shape[-1]))
+                      < int(long_side)) or H <= int(rows):
+        return apply_lut(frames, lut, lut_size)
+    out = frames.new_empty(frames.shape[0], frames.shape[1], 3,
+                           frames.shape[-2], frames.shape[-1])
+    step = max(1, int(rows))
+    for y0 in range(0, H, step):
+        y1 = min(y0 + step, H)
+        out[..., y0:y1, :] = apply_lut(frames[..., y0:y1, :], lut, lut_size)
+    return out

@@ -89,6 +89,11 @@ gen:
   gaussian_merge: {voxel: 0.05, color_thresh: 0.08, planarize: true}
   # ---- v15：开放域泛化（未知概念走图元组合兜底）
   open_domain: {threshold: 0.35, n_per: 256}
+  # ---- 8K 内存：调色窗口流式化 auto/on/off
+  # auto（默认）= 仅当调色输入长边 ≥4096（即 8K 档）时走流式，小分辨率行为与旧实现完全一致
+  # on = 强制按行带流式（每带默认 512 行，单带 grid 约几十 MB）
+  # off = 关闭流式，整帧一次性 grid_sample（8K 单帧约 0.8GB 峰值）
+  stream_window: auto
 
 # 模型超参（与文档 §6 一致）
 model:
@@ -99,7 +104,12 @@ model:
   motion: {pose_dim: 144, horizon: 120, base_ch: 128, n_joints: 24}
   physics: {hidden: 128, n_layers: 3, shape_latent: 16, n_classes: 5}
   render: {deform_hidden: 256, deform_layers: 4, sh_degree: 2}
-  sr: {base_ch: 64, window: 8}
+  # sr.tile_mode：空间分块推理 auto（默认，长边 > tile_threshold 才分块）/ on / off
+  # sr.tile_size：块长（偶数，HR 像素）；0 = 内置默认 256
+  # sr.tile_overlap：相邻块重叠（偶数，HR 像素），羽化融合消除接缝（默认 64 ≈ 2×感受野半径）
+  # sr.tile_threshold：auto 的启用阈值（按该级**输出**长边比较，> 阈值才分块）
+  sr: {base_ch: 64, window: 8, tile_mode: auto, tile_size: 256,
+       tile_overlap: 64, tile_threshold: 4096}
   interp: {base_ch: 32}
   # color.in_max：LUT 输入先 clamp 到该上限（0 = 不封顶，保持旧行为；可缓解高光极端值）
   # color.sample_size：>0 时先把输入长边降到该像素再进 3D CNN（0 = 关闭；默认 256）

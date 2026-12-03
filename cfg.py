@@ -102,6 +102,8 @@ DEFAULTS: dict[str, Any] = {
         "review_stages": ["script", "assets", "final"],
         "gaussian_merge": {"voxel": 0.05, "color_thresh": 0.08, "planarize": True},
         "open_domain": {"threshold": 0.35, "n_per": 256},
+        # ---- 8K 内存：调色窗口流式化（auto = 仅长边 ≥4096 时启用；小分辨率行为不变）
+        "stream_window": "auto",
     },
     "model": {
         "llm": {"n_layer": 12, "n_head": 12, "d_model": 768, "vocab_size": 32768,
@@ -112,7 +114,8 @@ DEFAULTS: dict[str, Any] = {
         "motion": {"pose_dim": 144, "horizon": 120, "base_ch": 128, "n_joints": 24},
         "physics": {"hidden": 128, "n_layers": 3, "shape_latent": 16, "n_classes": 5},
         "render": {"deform_hidden": 256, "deform_layers": 4, "sh_degree": 2},
-        "sr": {"base_ch": 64, "window": 8},
+        "sr": {"base_ch": 64, "window": 8, "tile_mode": "auto",
+               "tile_size": 256, "tile_overlap": 64, "tile_threshold": 4096},
         "interp": {"base_ch": 32},
         "color": {"lut_size": 33, "window": 5, "in_max": 0.0, "sample_size": 256},
         "audio": {"sample_rate": 22050, "n_mels": 80, "vocoder_ch": 64},
@@ -184,6 +187,9 @@ NUM_RANGES: dict[str, tuple[float, float]] = {
     "model.motion.horizon": (2, 4096),
     "model.text2shape.sdf_res": (8, 512),
     "model.color.lut_size": (2, 257),
+    "model.sr.tile_size": (0, 8192),          # 0 = 用内置默认块长
+    "model.sr.tile_overlap": (0, 4096),
+    "model.sr.tile_threshold": (0, 65536),    # 输出长边 > 该值才自动分块
     "system.mem_limit_gb": (0.0, 1024.0),
     "system.reserve_ratio": (0.05, 0.6),
     "system.max_workers": (0, 256),
@@ -192,6 +198,8 @@ NUM_RANGES: dict[str, tuple[float, float]] = {
 ENUMS: dict[str, Iterable[str]] = {
     "gen.max_tier": ("1080p", "2K", "4K", "8K", "16K"),
     "gen.codec": ("h264", "h265"),
+    "gen.stream_window": ("auto", "on", "off"),
+    "model.sr.tile_mode": ("auto", "on", "off"),
 }
 LISTS_OF_INT: tuple[str, ...] = ("gen.sr_stages",)
 RES_PAIRS: tuple[str, ...] = ("gen.resolution", "gen.render_res")

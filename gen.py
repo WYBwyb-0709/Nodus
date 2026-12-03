@@ -568,8 +568,13 @@ class GenerationPipeline:
         renderer = GaussianRenderer().to(self.device)
         interp = FlowInterpolator(self.cfg.model["interp"]["base_ch"]).to(self.device)
         self._load_module("interp", interp)
-        sr = CascadeSR(self.cfg.model["sr"]["base_ch"], self.cfg.model["sr"]["window"],
-                       max(max_stages, 1), moe_kw=moe_kw).to(self.device)
+        srcfg = self.cfg.model["sr"]
+        sr = CascadeSR(srcfg["base_ch"], srcfg["window"],
+                       max(max_stages, 1), moe_kw=moe_kw,
+                       tile_mode=srcfg.get("tile_mode", "auto"),
+                       tile_size=int(srcfg.get("tile_size", 0) or 0),
+                       tile_overlap=int(srcfg.get("tile_overlap", 64) or 0),
+                       tile_threshold=int(srcfg.get("tile_threshold", 4096) or 0)).to(self.device)
         lutnet = LUTNet(self.cfg.model["color"]["lut_size"],
                         in_max=float(self.cfg.model["color"].get("in_max", 0) or 0),
                         sample_size=int(self.cfg.model["color"].get("sample_size", 256) or 0)).to(self.device)
@@ -705,8 +710,9 @@ class GenerationPipeline:
         队列深度受限（背压），显存占用有界。
         """
         from camera import interpolate_camera
-        from enhance import apply_lut
+        from enhance import apply_lut_streamed
         gcfg = self.cfg.gen
+        color_stream = gcfg.get("stream_window", "auto")
         if target_res is None:
             target_res = tuple(gcfg["resolution"])
         style = torch.tensor([self.style], device=self.device)
@@ -837,7 +843,9 @@ class GenerationPipeline:
                         lut = lutnet(window.unsqueeze(0))
                         lut = lut if lut_prev is None else 0.7 * lut + 0.3 * lut_prev
                         lut_prev = lut
-                        out = apply_lut(window.unsqueeze(0), lut)[:, w // 2]  # lut 尺寸自动推断
+                        # 只需窗口中间帧产出；8K 下按行带流式，避免整帧 grid 峰值显存
+                        mid = window[w // 2:w // 2 + 1].unsqueeze(0)
+                        out = apply_lut_streamed(mid, lut, mode=color_stream)[:, 0]
                     tw, th = target_res  # SR 输出尺寸与目标不符时重采样到目标规格
                     if (out.shape[-1], out.shape[-2]) != (tw, th):
                         out = F.interpolate(out, size=(th, tw), mode="bilinear",

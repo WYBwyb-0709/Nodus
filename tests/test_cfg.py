@@ -135,3 +135,27 @@ def test_deterministic_default_on_and_overridable(tmp_path) -> None:
     with pytest.raises(ConfigError) as e:
         load_cfg(p2)
     assert "deterministic" in str(e.value)
+
+
+def test_sr_tile_and_stream_defaults_present() -> None:
+    """8K 显存相关配置必须在默认结构里，否则项目 cfg.yaml 会被标成未知键。"""
+    cfg = load_cfg()
+    sr = cfg.model["sr"]
+    assert sr["tile_mode"] == "auto"
+    assert sr["tile_size"] == 256 and sr["tile_overlap"] == 64
+    assert sr["tile_threshold"] == 4096
+    assert cfg.gen["stream_window"] == "auto"
+    assert not [w for w in cfg._warnings
+                if "tile_" in w or "stream_window" in w]
+
+
+def test_sr_tile_mode_and_overlap_validated(tmp_path) -> None:
+    p = tmp_path / "cfg.yaml"
+    p.write_text("model:\n  sr:\n    tile_mode: fast\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="tile_mode"):
+        load_cfg(p)
+
+    p2 = tmp_path / "cfg2.yaml"
+    p2.write_text("model:\n  sr:\n    tile_overlap: 99999\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_cfg(p2)

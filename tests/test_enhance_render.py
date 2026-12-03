@@ -96,6 +96,28 @@ def test_lut_warns_large_input_without_sample() -> None:
     assert not rec
 
 
+def test_apply_lut_streamed_matches_full_frame() -> None:
+    """8K 调色流式：按行带分块的结果与整帧 grid_sample 一致，auto 小图不改变行为。"""
+    from enhance import _identity_lut, apply_lut, apply_lut_streamed
+
+    torch.manual_seed(21)
+    frames = torch.rand(1, 3, 3, 40, 56)
+    lut = _identity_lut(9)
+    full = apply_lut(frames, lut)
+    # off / auto 且未达阈值：与整帧逐元素一致（旧行为）
+    assert torch.equal(apply_lut_streamed(frames, lut, mode="off"), full)
+    assert torch.equal(apply_lut_streamed(frames, lut, mode="auto", long_side=4096), full)
+    # on / auto 达到阈值：按行带流式，数值一致
+    assert torch.allclose(apply_lut_streamed(frames, lut, mode="on", rows=7), full,
+                          rtol=1e-6, atol=1e-6)
+    assert torch.allclose(apply_lut_streamed(frames, lut, mode="auto", long_side=50), full,
+                          rtol=1e-6, atol=1e-6)
+    # 行长不小于图高时退化为整帧
+    assert torch.equal(apply_lut_streamed(frames, lut, mode="on", rows=64), full)
+    with pytest.raises(ValueError, match="stream_window"):
+        apply_lut_streamed(frames, lut, mode="bogus")
+
+
 def _expected_cov(g: GaussianSet) -> torch.Tensor:
     R = quat_to_matrix(g.quat)
     S = torch.diag_embed(g.scales)
