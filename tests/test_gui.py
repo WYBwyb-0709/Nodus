@@ -134,3 +134,73 @@ def test_main_window_builds_all_tabs(app, tmp_path, monkeypatch) -> None:
         win.deleteLater()
         win.manager.shutdown()
         app.processEvents()
+
+
+def test_stop_all_sets_abort_without_pause() -> None:
+    """回归：停止按钮曾同时写 gen_pause，导致共享状态残留暂停标志。"""
+    class _Stub:
+        _review_pending = False
+        _review_req_id = ""
+        _proc_names = {"train": "train_proc", "gen": "gen_proc",
+                       "crawl": "crawl_proc"}
+        train_proc = gen_proc = crawl_proc = None
+        _stop_proc = gui_mod.MainWindow._stop_proc
+        _stop_all = gui_mod.MainWindow._stop_all
+
+        def __init__(self, shared):
+            self.shared = shared
+
+        def _procs(self):
+            return {}
+
+    shared = {"train_stop": False, "gen_pause": False, "gen_abort": False,
+              "crawl_stop": False, "gui_attached": True}
+    stub = _Stub(shared)
+    stub._stop_all()
+    assert shared["gen_abort"] is True
+    assert shared["gen_pause"] is False          # 停止不再双写 pause
+    assert shared["train_stop"] is True and shared["crawl_stop"] is True
+
+
+def test_pause_can_be_cleared_and_resume_wiring(tmp_path) -> None:
+    """暂停只写 gen_pause；开始/恢复前会清掉暂停，且恢复能装配 resume_from。"""
+    class _Edit:
+        def text(self):
+            return "proj"
+
+    class _Script:
+        def toPlainText(self):
+            return "剧本"
+
+    class _Cfg:
+        def path(self, key):
+            return tmp_path
+
+    class _Stub:
+        _pause_generation = gui_mod.MainWindow._pause_generation
+        _clear_gen_flags = gui_mod.MainWindow._clear_gen_flags
+        _resume_generation = gui_mod.MainWindow._resume_generation
+
+        def __init__(self, shared):
+            self.shared = shared
+            self.cfg = _Cfg()
+            self.project_edit = _Edit()
+            self.script_edit = _Script()
+            self.started = 0
+
+        def _start_generation(self, text):
+            self.started += 1
+
+    shared = {"gen_pause": False, "gen_abort": False, "gen_resume_from": ""}
+    stub = _Stub(shared)
+    stub._pause_generation()
+    assert shared["gen_pause"] is True
+    stub._clear_gen_flags()
+    assert shared["gen_pause"] is False and shared["gen_abort"] is False
+
+    ckpt = tmp_path / "proj" / "checkpoints" / "latest.ckpt"
+    ckpt.parent.mkdir(parents=True)
+    ckpt.write_text("x", encoding="utf-8")
+    stub._resume_generation()
+    assert shared["gen_resume_from"].endswith("latest.ckpt")
+    assert stub.started == 1

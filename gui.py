@@ -695,7 +695,7 @@ class MainWindow(QMainWindow):
         resume = QPushButton("恢复")
         start.clicked.connect(lambda: self._start_generation(
             self.script_edit.toPlainText()))
-        pause.clicked.connect(lambda: ipc.set_flag(self.shared, "gen_pause", True))
+        pause.clicked.connect(self._pause_generation)
         resume.clicked.connect(self._resume_generation)
         row.addWidget(QLabel("项目"))
         row.addWidget(self.project_edit)
@@ -1178,6 +1178,16 @@ class MainWindow(QMainWindow):
         finally:
             setattr(self, self._proc_names[kind], None)
 
+    def _pause_generation(self) -> None:
+        """暂停：只写 gen_pause（保存检查点后退出），与「停止」的 abort 语义区分。"""
+        ipc.set_flag(self.shared, "gen_pause", True)
+
+    def _clear_gen_flags(self) -> None:
+        """开始/恢复生成前清掉暂停、中止与续跑残留，避免旧状态影响新任务。"""
+        ipc.set_flag(self.shared, "gen_pause", False)
+        ipc.set_flag(self.shared, "gen_abort", False)
+        ipc.set_flag(self.shared, "gen_resume_from", "")
+
     def _stop_all(self) -> None:
         if self._review_pending:  # 有待裁决请求时先打回，避免生成进程白等
             try:
@@ -1186,7 +1196,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         ipc.set_flag(self.shared, "train_stop", True)
-        ipc.set_flag(self.shared, "gen_pause", True)
+        # 停止 = 终止：只写 gen_abort，不要再留下 gen_pause 残值
         ipc.set_flag(self.shared, "gen_abort", True)
         ipc.set_flag(self.shared, "crawl_stop", True)
         for kind in ("train", "gen", "crawl"):
@@ -1294,9 +1304,7 @@ class MainWindow(QMainWindow):
         memguard.release_caches()
         project = self.project_edit.text().strip() or "default"
         self.shared["project"] = project
-        ipc.set_flag(self.shared, "gen_pause", False)
-        ipc.set_flag(self.shared, "gen_abort", False)
-        ipc.set_flag(self.shared, "gen_resume_from", "")
+        self._clear_gen_flags()
         ipc.set_flag(self.shared, "review_timeout_s", 0.0)
         from gen import run_generation_process
         self.gen_proc = mp.Process(
